@@ -1,0 +1,11 @@
+pandas
+numpy
+scikit-learn
+mlflow==2.7.0
+prefect==2.13.3
+fastapi
+uvicorn[standard]
+joblib
+python-dotenv
+requests
+pydantic

@@ -1,0 +1,33 @@
+name: PR Build - Docker Image
+
+on:
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-image:
+    name: Build Docker image (PR)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+
+      - name: Build image (no push)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          push: false
+          tags: churn-inference:pr-${{ github.sha }}
+
+      - name: Verify image built
+        run: |
+          echo "Built image tag: churn-inference:pr-${{ github.sha }}"

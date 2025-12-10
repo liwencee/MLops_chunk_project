@@ -1,0 +1,95 @@
+# -------------------------
+# PYTHON
+# -------------------------
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pkl
+*.db
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Logging
+logs/
+*.log
+
+# -------------------------
+# MLflow
+# -------------------------
+mlruns/
+mlartifacts/
+
+# ML Models
+models/
+artifacts/
+model/
+
+# -------------------------
+# PREFECT
+# -------------------------
+.prefect/
+prefect.db
+
+# -------------------------
+# DOCKER
+# -------------------------
+# ignore local docker build files
+docker-data/
+*.tar
+
+# If you save Docker logs locally
+docker_logs/
+*.pid
+
+# -------------------------
+# KUBERNETES / MINIKUBE
+# -------------------------
+# Minikube
+.minikube/
+
+# Kubernetes client cache
+.kube/
+*.yaml.save
+
+# Helm charts (if generated)
+charts/
+
+# -------------------------
+# ENVIRONMENT / SECRETS
+# -------------------------
+# Environment variables and secrets
+.env
+.env.dev
+.env.prod
+secrets.yaml
+secret.json
+credentials.json
+
+# AWS, GCP, Azure credentials
+.aws/
+.gcp/
+.azure/
+
+# -------------------------
+# SYSTEM FILES
+# -------------------------
+.DS_Store
+Thumbs.db
+
+# -------------------------
+# IDE FILES
+# -------------------------
+# VS Code
+.vscode/
+.vscode-test/
+
+# PyCharm
+.idea/

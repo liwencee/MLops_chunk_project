@@ -1,0 +1,148 @@
+name:  mlflow-auto-deploy
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "ml/**"
+      - "inference/**"
+      - "helm/**"
+      - "infra/**"
+      - ".github/workflows/mlops-deploy.yml"
+
+jobs:
+  train-register:
+    name: Train Model & Register in MLflow
+    runs-on: ubuntu-latest
+
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_S3_ENDPOINT_URL: ${{ secrets.MLFLOW_S3_ENDPOINT_URL }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_REGION: "us-east-1"
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: 3.10
+
+      - name: Install Dependencies
+        run: |
+          pip install -r ml/requirements.txt
+          pip install mlflow boto3
+
+      - name: Run Training Pipeline
+        run: |
+          python ml/train.py
+        # train.py MUST end by pushing model to MLflow Model Registry
+        # Example inside train.py:
+        # mlflow.sklearn.log_model(model, "model", registered_model_name="churn-model")
+
+  compare-promote:
+    name: Compare With Production & Promote
+    runs-on: ubuntu-latest
+    needs: train-register
+
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_S3_ENDPOINT_URL: ${{ secrets.MLFLOW_S3_ENDPOINT_URL }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_REGION: "us-east-1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MLflow
+        run: pip install mlflow requests
+
+      - name: Compare metrics & promote
+        id: promote
+        run: |
+          python ml/scripts/promote.py
+        # promote.py does:
+        # 1. Read newly logged model version
+        # 2. Compare accuracy with current Production
+        # 3. If better → promote to Production
+        #
+        # output: prints "PROMOTE=YES" or "PROMOTE=NO"
+
+      - name: Set workflow output
+        run: |
+          echo "PROMOTE=$(cat PROMOTE_FLAG)" >> $GITHUB_OUTPUT
+
+  build-image:
+    name: Build Docker Image
+    needs: compare-promote
+    runs-on: ubuntu-latest
+    if: needs.compare-promote.outputs.PROMOTE == 'YES'
+
+    env:
+      AWS_REGION: us-east-1
+      ECR_REPOSITORY: churn-inference
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v1
+
+      - name: Build & Push Docker Image
+        run: |
+          IMAGE_TAG=${{ github.sha }}
+          docker build -t $ECR_REPOSITORY:$IMAGE_TAG ./inference
+          docker tag $ECR_REPOSITORY:$IMAGE_TAG ${{ steps.ecr-login.outputs.registry }}/${ECR_REPOSITORY}:${IMAGE_TAG}
+          docker push ${{ steps.ecr-login.outputs.registry }}/${ECR_REPOSITORY}:${IMAGE_TAG}
+          echo "IMAGE_TAG=${IMAGE_TAG}" >> $GITHUB_OUTPUT
+
+  deploy:
+    name: Deploy to EKS via Helm
+    runs-on: ubuntu-latest
+    needs: build-image
+
+    env:
+      AWS_REGION: us-east-1
+      CLUSTER_NAME: churn-eks
+      ECR_REPOSITORY: churn-inference
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update kubeconfig
+        run: |
+          aws eks update-kubeconfig --name $CLUSTER_NAME
+
+      - name: Update Helm Values
+        run: |
+          NEW_IMAGE="${{ steps.build-image.outputs.IMAGE_TAG }}"
+          yq -i ".image.tag = \"${NEW_IMAGE}\"" helm/inference/values.yaml
+
+      - name: Deploy using Helm
+        run: |
+          helm upgrade --install churn-inference helm/inference \
+            --namespace default \
+            --set image.repository="${{ steps.ecr-login.outputs.registry }}/$ECR_REPOSITORY" \
+            --set image.tag="${{ steps.build-image.outputs.IMAGE_TAG }}"
